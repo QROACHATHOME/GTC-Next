@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+*.user
+# Local only: built app, installers, artwork that belongs to other companies, and machine settings
+/App/
+/dist/
+/Assets/
+/.mcp.json
+/.claude/
+UserData/

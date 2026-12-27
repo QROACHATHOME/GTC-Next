@@ -1,0 +1,67 @@
+<Window x:Class="ThemeStudio.UI.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="GTC-Next" Icon="/GTC-Next.ico" Width="1560" Height="940" MinWidth="1080" MinHeight="680" Background="#15171C" WindowStartupLocation="CenterScreen">
+  <Window.Resources>
+    <SolidColorBrush x:Key="PanelB" Color="#1C1F26"/><SolidColorBrush x:Key="LineB" Color="#2E3340"/><SolidColorBrush x:Key="DimB" Color="#9AA1B2"/>
+  </Window.Resources>
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="{StaticResource PanelB}" BorderBrush="{StaticResource LineB}" BorderThickness="0,0,0,1" Padding="12,7">
+      <DockPanel>
+        <StackPanel x:Name="TopRight" DockPanel.Dock="Right" Orientation="Horizontal"/>
+        <StackPanel x:Name="TopLeft" Orientation="Horizontal"/>
+      </DockPanel>
+    </Border>
+    <Border DockPanel.Dock="Bottom" Background="{StaticResource PanelB}" BorderBrush="{StaticResource LineB}" BorderThickness="0,1,0,0" Padding="12,4">
+      <DockPanel>
+        <TextBlock x:Name="Perf" DockPanel.Dock="Right" Foreground="{StaticResource DimB}" FontSize="12"/>
+        <TextBlock x:Name="Status" Foreground="{StaticResource DimB}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+      </DockPanel>
+    </Border>
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="290" MinWidth="200"/><ColumnDefinition Width="4"/><ColumnDefinition MinWidth="420"/><ColumnDefinition Width="4"/><ColumnDefinition Width="356" MinWidth="300"/></Grid.ColumnDefinitions>
+      <DockPanel Background="{StaticResource PanelB}">
+        <Grid DockPanel.Dock="Top" Margin="10,10,10,6"><TextBox x:Name="Search"/><TextBlock x:Name="SearchHint" Text="Search themes" Foreground="{StaticResource DimB}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0"/></Grid>
+        <WrapPanel x:Name="LibButtons" DockPanel.Dock="Bottom" Margin="10,8,4,4"/>
+        <TextBlock x:Name="LibCount" DockPanel.Dock="Bottom" Foreground="{StaticResource DimB}" FontSize="12" Margin="12,6,10,0"/>
+        <ListBox x:Name="Lib" SelectionMode="Extended" Margin="4,0" BorderThickness="0" Background="Transparent" VirtualizingPanel.IsVirtualizing="True" HorizontalContentAlignment="Stretch">
+          <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Padding" Value="9,5"/><Setter Property="MinHeight" Value="0"/></Style></ListBox.ItemContainerStyle>
+          <ListBox.ItemTemplate><DataTemplate>
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Right" Text="{Binding Tags}" Foreground="{StaticResource DimB}" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0"/>
+              <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+          </DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+      <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="{StaticResource LineB}"/>
+      <Grid Grid.Column="2">
+        <Grid.RowDefinitions><RowDefinition MinHeight="200"/><RowDefinition Height="Auto"/><RowDefinition Height="4"/><RowDefinition Height="300" MinHeight="120"/></Grid.RowDefinitions>
+        <Border x:Name="StageHost" Padding="10"/>
+        <Border Grid.Row="1" Background="{StaticResource PanelB}" Padding="10,7"><DockPanel>
+          <StackPanel x:Name="VolHost" DockPanel.Dock="Right" Orientation="Horizontal"/>
+          <StackPanel x:Name="PlayHost" Orientation="Horizontal"/>
+        </DockPanel></Border>
+        <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="{StaticResource LineB}"/>
+        <TabControl x:Name="Bottom" Grid.Row="3">
+          <TabItem Header="Timeline"><DockPanel><WrapPanel x:Name="TlBar" DockPanel.Dock="Top" Margin="8,6,8,2"/><Border x:Name="TlHost"/></DockPanel></TabItem>
+          <TabItem x:Name="QueueTab" Header="Export queue"><DockPanel>
+            <WrapPanel x:Name="QBar" DockPanel.Dock="Top" Margin="8,6,8,4"/>
+            <ListBox x:Name="QList" SelectionMode="Extended" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch">
+              <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="Padding" Value="9,5"/><Setter Property="MinHeight" Value="0"/></Style></ListBox.ItemContainerStyle>
+              <ListBox.ItemTemplate><DataTemplate><Grid Margin="2"><Grid.ColumnDefinitions><ColumnDefinition Width="220"/><ColumnDefinition Width="180"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                <ProgressBar Grid.Column="1" Height="6" Minimum="0" Maximum="1" Value="{Binding Progress, Mode=OneWay}" Margin="8,0"/>
+                <TextBlock Grid.Column="2" Text="{Binding Info}" Foreground="{StaticResource DimB}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Info}"/>
+              </Grid></DataTemplate></ListBox.ItemTemplate>
+            </ListBox></DockPanel></TabItem>
+          <TabItem Header="Log"><TextBox x:Name="LogBox" IsReadOnly="True" BorderThickness="0" FontFamily="Consolas" FontSize="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AcceptsReturn="True"/></TabItem>
+        </TabControl>
+      </Grid>
+      <GridSplitter Grid.Column="3" HorizontalAlignment="Stretch" Background="{StaticResource LineB}"/>
+      <TabControl x:Name="Right" Grid.Column="4" Background="{StaticResource PanelB}">
+        <TabItem Header="Element"><ScrollViewer x:Name="ElHost" VerticalScrollBarVisibility="Auto"/></TabItem>
+        <TabItem Header="Theme"><ScrollViewer x:Name="ThHost" VerticalScrollBarVisibility="Auto"/></TabItem>
+        <TabItem Header="Export"><ScrollViewer x:Name="ExHost" VerticalScrollBarVisibility="Auto"/></TabItem>
+      </TabControl>
+    </Grid>
+  </DockPanel>
+</Window>
