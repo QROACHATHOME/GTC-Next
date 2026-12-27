@@ -1,0 +1,49 @@
+# Push a tag such as v1.0.1 to build the installer and the portable zip and publish them as a release.
+# Set the same version in src/ThemeStudio/ThemeStudio.csproj and installer/GTC-Next.iss first.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Check the version
+        run: |
+          $v = "${env:GITHUB_REF_NAME}".TrimStart('v')
+          if (-not (Select-String -Path src/ThemeStudio/ThemeStudio.csproj -SimpleMatch "<Version>$v</Version>")) { throw "The project file is not version $v" }
+          if (-not (Select-String -Path installer/GTC-Next.iss -SimpleMatch "#define AppVersion `"$v`"")) { throw "The installer script is not version $v" }
+          "VERSION=$v" >> $env:GITHUB_ENV
+      - name: Build the app
+        run: dotnet publish src/ThemeStudio -c Release -o dist/app --self-contained true
+      - name: Build the installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Q installer\GTC-Next.iss
+          if ($LASTEXITCODE) { throw "The installer was not built" }
+      - name: Build the portable zip
+        run: |
+          New-Item -ItemType Directory -Force dist/portable/GTC-Next/UserData | Out-Null
+          Copy-Item dist/app/* dist/portable/GTC-Next -Recurse
+          Set-Content dist/portable/GTC-Next/UserData/portable.txt 'This folder makes GTC-Next portable: settings are kept here instead of in your Windows profile.'
+          Compress-Archive dist/portable/GTC-Next "dist/GTC-Next-$env:VERSION-Portable.zip"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = "dist/GTC-Next-$env:VERSION-Setup.exe", "dist/GTC-Next-$env:VERSION-Portable.zip"
+          Get-FileHash $files | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } | Set-Content dist/SHA256SUMS.txt
+          $notes = "docs/releases/$env:VERSION.md"
+          if (Test-Path $notes) { gh release create $env:GITHUB_REF_NAME $files dist/SHA256SUMS.txt --title "GTC-Next $env:VERSION" --notes-file $notes }
+          else { gh release create $env:GITHUB_REF_NAME $files dist/SHA256SUMS.txt --title "GTC-Next $env:VERSION" --generate-notes }
+          if ($LASTEXITCODE) { throw "The release was not published" }
