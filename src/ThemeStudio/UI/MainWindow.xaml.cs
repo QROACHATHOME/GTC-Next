@@ -73,8 +73,8 @@ public partial class MainWindow : Window
         if (ctrl) { switch (e.Key) { case WKey.S: Save(); break; case WKey.Z when !typing: _s.Undo(); break; case WKey.Y when !typing: _s.Redo(); break; case WKey.D: Duplicate(); break; default: return; } e.Handled = true; return; }
         if (typing) return; switch (e.Key) { case WKey.Space: Toggle(); break; case WKey.Home: _s.Player.Seek(0); break; case WKey.OemComma: _s.Player.Pause(); _s.Player.Seek(_s.Player.Time - 1 / _s.Set.Export.Fps); break; case WKey.OemPeriod: _s.Player.Pause(); _s.Player.Seek(_s.Player.Time + 1 / _s.Set.Export.Fps); break; case WKey.Delete when Keyboard.FocusedElement is Timeline or Stage: Delete(); break; default: return; } e.Handled = true;
     }
-    double _shown = -1;
-    void Tick() { double t = _s.Player.Time; _play.Content = _s.Player.Playing ? "❚❚  Pause" : "▶  Play"; if (t != _shown) { _shown = t; _time.Text = $"{t,6:0.00} / {_s.Duration:0.00} s"; if (!_s.Player.Playing) _ins.Element.Refresh(); } Perf.Text = _s.Player.Error != "" ? _s.Player.Error : (_s.Player.Playing ? $"{_s.Player.Fps:0} fps · " : "") + (_s.Player.Gpu ? "GPU" : "CPU"); }
+    double _shown = -1, _shownLength = -1;
+    void Tick() { double t = _s.Player.Time, d = _s.Duration; _play.Content = _s.Player.Playing ? "❚❚  Pause" : "▶  Play"; if (t != _shown || d != _shownLength) { _shown = t; _shownLength = d; _time.Text = $"{t,6:0.00} / {d:0.00} s"; if (!_s.Player.Playing) _ins.Element.Refresh(); } Perf.Text = _s.Player.Error != "" ? _s.Player.Error : (_s.Player.Playing ? $"{_s.Player.Fps:0} fps · " : "") + (_s.Player.Gpu ? "GPU" : "CPU"); }
     void FillTitle() { _title.Text = _s.Doc == null ? "No theme open" : _s.Doc.Entry.Name + (_s.Doc.Dirty ? " •" : ""); _save.IsEnabled = _s.Doc?.Dirty == true; _undo.IsEnabled = _s.Doc?.Undo.Count > 0; _redo.IsEnabled = _s.Doc?.Redo.Count > 0; }
     void FillLib()
     {
