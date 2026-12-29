@@ -42,11 +42,11 @@ public static class HyperSpin
 
     static string FindVideo(string dir, string name)
     {
-        var files = Directory.GetFiles(dir).Where(FFmpeg.IsVideo).Where(f => !Regex.IsMatch(Path.GetFileName(f), @"^(artwork\d|background|bg)\.", RegexOptions.IgnoreCase)).OrderBy(f => f).ToList();
+        var files = Directory.GetFiles(dir).Where(FFmpeg.IsVideo).Where(f => !Regex.IsMatch(Path.GetFileName(f), @"^(artwork\d+|background|bg)(\.backup\d*)?\.", RegexOptions.IgnoreCase)).OrderBy(f => f).ToList();
         return files.FirstOrDefault(f => VideoNames.Contains(Path.GetFileName(f).ToLowerInvariant()))
             ?? files.FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).Equals(name, StringComparison.OrdinalIgnoreCase)) ?? files.FirstOrDefault() ?? "";
     }
-    static string Unzip(string zip)
+    public static string Unzip(string zip)
     {
         var fi = new FileInfo(zip); var dir = Path.Combine(AppSettings.Dir, "unpacked", Path.GetFileNameWithoutExtension(zip) + "_" + fi.LastWriteTimeUtc.Ticks.ToString("x"));
         if (Directory.Exists(dir)) return dir;
@@ -117,7 +117,9 @@ public static class HyperSpin
             l.SpinZ = Num(e, "r"); l.Rotation = l.SpinZ % 360; l.SpinX = Num(e, "rx"); l.RotX = l.SpinX % 360; l.SpinY = Num(e, "ry"); l.RotY = l.SpinY % 360;
         }
         var arts = new Dictionary<int, Layer>();
-        for (int i = 1; i <= 9; i++)
+        // HyperSpin 1 itself stops at a few, but any number is read
+        var numbers = files.Select(f => Path.GetFileNameWithoutExtension(f)).Concat(root.DescendantsAndSelf().Select(e => e.Name.LocalName)).Select(n => Regex.Match(n, @"^artwork([1-9]\d{0,3})$", RegexOptions.IgnoreCase)).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value)).Distinct().Order().ToList();
+        foreach (int i in numbers)
         {
             var e = El("artwork" + i); string f = Find("artwork" + i);
             if (e == null) { if (f != "") notes.Add($"Artwork{i} has a picture but no entry in Theme.xml; not shown."); continue; }

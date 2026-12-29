@@ -142,7 +142,7 @@ public class Project
         p.MapPaths(s => s == "" || Path.IsPathRooted(s) ? s : Path.Combine(dir, s));
         return p;
     }
-    void MapPaths(Func<string, string> f)
+    public void MapPaths(Func<string, string> f)
     {
         foreach (var l in Layers)
         {

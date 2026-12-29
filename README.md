@@ -17,6 +17,7 @@ GTC-Next needs [ffmpeg](https://ffmpeg.org), a free video tool. If it is missing
 ## What it does
 - **Convert** one theme or hundreds of HyperSpin 1 themes to MP4, with a queue you can pause or stop part-way.
 - **Build and edit** themes with pictures, videos, text, sounds and particles, on a timeline with a live preview.
+- **Reuse** themes: clone or rename one, and replace its pictures with a right-click. Originals are kept as a backup.
 - **Animate** with entrances, movement while on screen, exits, fades and keyframes.
 - **Send** finished videos to LaunchBox / BigBox or HyperSpin 2. Videos that are replaced are kept as a backup.
 - **Automate** everything from scripts, or ask Claude to build a theme for you.

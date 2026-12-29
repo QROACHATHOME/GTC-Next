@@ -17,9 +17,13 @@ public class Timeline : FrameworkElement
     record Row(Layer? L, AudioClip? A, string Prop, double Y, double H);
     record Hit(Rect R, Part P, Layer? L, AudioClip? A, K? Key, string Prop);
     readonly Studio _s; readonly DrawingVisual _head = new(); readonly List<Hit> _hits = new(); List<Row> _rows = new(); double _zoom = 1, _x0, _y0; Hit? _drag; Point _from; double _v0, _v1, _v2; bool _wasPlaying;
+    /// <summary>Right-click on a track; the window shows the menu.</summary>
+    public event Action<Layer?, AudioClip?>? MenuAsked;
+    /// <summary>Shown beside the tracks, so themes with many tracks can be scrolled.</summary>
+    public readonly System.Windows.Controls.Primitives.ScrollBar Bar = new() { Orientation = System.Windows.Controls.Orientation.Vertical, SmallChange = RowH, Visibility = Visibility.Collapsed }; bool _reveal, _barBusy; double _total;
     public Timeline(Studio s)
     {
-        _s = s; Focusable = true; ClipToBounds = true; AddVisualChild(_head); s.Opened += () => { _zoom = 1; _x0 = _y0 = 0; InvalidateVisual(); }; s.Edited += InvalidateVisual; s.SelectionChanged += InvalidateVisual;
+        _s = s; Focusable = true; ClipToBounds = true; AddVisualChild(_head); s.Opened += () => { _zoom = 1; _x0 = _y0 = 0; InvalidateVisual(); }; s.Edited += InvalidateVisual; s.SelectionChanged += () => { _reveal = true; InvalidateVisual(); }; Bar.ValueChanged += (_, e) => { if (_barBusy) return; _y0 = e.NewValue; InvalidateVisual(); };
         CompositionTarget.Rendering += (_, _) => { if (IsVisible) Playhead(); };
     }
     protected override int VisualChildrenCount => 1; protected override Visual GetVisualChild(int i) => _head;
@@ -31,10 +35,11 @@ public class Timeline : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         double W = ActualWidth, H = ActualHeight, dur = _s.Duration; dc.DrawRectangle(T.Panel, null, new(0, 0, W, H)); _hits.Clear(); _rows = new(); _lastX = -1; if (_s.Doc == null || W < Head + 40) return;
-        double y = Ruler - _y0;
+        double y = Ruler - _y0; void Layout() { y = Ruler - _y0; _rows.Clear();
         foreach (var l in _s.Project.Layers.AsEnumerable().Reverse()) { _rows.Add(new(l, null, "", y, RowH)); y += RowH; if (l.Id == _s.SelLayer) foreach (var k in l.Keys.Where(k => k.Value.Count > 0)) { _rows.Add(new(l, null, k.Key, y, KeyH)); y += KeyH; } }
-        foreach (var a in _s.Project.Audio) { _rows.Add(new(null, a, "", y, RowH)); y += RowH; }
-        double total = y + _y0; _y0 = Math.Clamp(_y0, 0, Math.Max(0, total - H)); var line = new Pen(T.Line, 1);
+        foreach (var a in _s.Project.Audio) { _rows.Add(new(null, a, "", y, RowH)); y += RowH; } }
+        Layout(); double total = y + _y0, to = Math.Clamp(_y0, 0, Math.Max(0, total - H)); if (_reveal && _drag == null && _rows.FirstOrDefault(r => r.Prop == "" && (r.L != null ? r.L.Id == _s.SelLayer && _s.SelAudio == "" : r.A!.Id == _s.SelAudio)) is { } on) { double top = on.Y + _y0 - Ruler; to = Math.Max(0, Math.Min(top, Math.Max(to, top + RowH - (H - Ruler)))); }
+        _reveal = false; if (to != _y0) { _y0 = to; Layout(); } if (_total != total || Bar.Value != _y0 || Bar.ViewportSize != H - Ruler) { _total = total; Dispatcher.BeginInvoke(SetBar); } var line = new Pen(T.Line, 1);
         dc.PushClip(new RectangleGeometry(new(0, Ruler, W, Math.Max(0, H - Ruler))));
         foreach (var r in _rows)
         {
@@ -54,6 +59,7 @@ public class Timeline : FrameworkElement
         for (double t = 0; t <= dur + .001; t += step) { double x = X(t); if (x < Head - 40 || x > W) continue; dc.DrawLine(new Pen(T.Hold, 1), new(x, 16), new(x, Ruler)); dc.DrawText(T.Fmt(t.ToString("0.##") + "s", 10.5, T.Dim), new(x + 3, 3)); }
         double ex = X(dur); if (ex < W) dc.DrawRectangle(T.B("#70101216"), null, new(ex, 0, W - ex, H)); dc.Pop();
     }
+    void SetBar() { _barBusy = true; double view = Math.Max(1, ActualHeight - Ruler), max = Math.Max(0, _total - ActualHeight); Bar.Maximum = max; Bar.ViewportSize = view; Bar.LargeChange = view; Bar.Value = _y0; Bar.Visibility = max > 0 ? Visibility.Visible : Visibility.Collapsed; _barBusy = false; }
     void LayerBar(DrawingContext dc, Layer l, Row r, double dur)
     {
         double y = r.Y + 4, h = r.H - 8; bool bg = l.Kind == LayerKind.Background; double end = l.Exit != "none" ? Math.Min(dur, l.ExitAt + l.ExitTime) : dur, a = X(bg ? 0 : l.Delay), e = X(end); var c = T.KindBrush(l.Kind); dc.PushOpacity(l.Visible ? 1 : .4);
@@ -119,7 +125,8 @@ public class Timeline : FrameworkElement
     }
     bool _moved;
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { if (_drag?.P == Part.Scrub && _wasPlaying) _s.Player.Play(); else if (_drag != null && !_moved && _drag.P != Part.Scrub) _s.Player.Seek(Tm(_from.X)); _drag = null; _moved = false; ReleaseMouseCapture(); }
-    protected override void OnMouseRightButtonDown(MouseButtonEventArgs e) { if (At(e.GetPosition(this)) is { P: Part.Key } h) { EditL(h.L!, l => { l.Keys[h.Prop].RemoveAll(k => Math.Abs(k.T - h.Key!.T) < .001); if (l.Keys[h.Prop].Count == 0) l.Keys.Remove(h.Prop); }, ""); e.Handled = true; } }
+    protected override void OnMouseRightButtonDown(MouseButtonEventArgs e) { if (At(e.GetPosition(this)) is { P: Part.Key } h) { EditL(h.L!, l => { l.Keys[h.Prop].RemoveAll(k => Math.Abs(k.T - h.Key!.T) < .001); if (l.Keys[h.Prop].Count == 0) l.Keys.Remove(h.Prop); }, ""); e.Handled = true; return; }
+        Focus(); var p = e.GetPosition(this); if (_drag != null || p.Y < Ruler || _rows.FirstOrDefault(r => p.Y >= r.Y && p.Y < r.Y + r.H) is not { } row) return; if (row.L != null) _s.Select(row.L.Id); else _s.Select("", row.A!.Id); e.Handled = true; MenuAsked?.Invoke(row.L, row.A); }
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         var m = Keyboard.Modifiers;

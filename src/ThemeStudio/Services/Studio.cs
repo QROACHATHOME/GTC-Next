@@ -4,7 +4,9 @@ using ThemeStudio.Media;
 
 namespace ThemeStudio.Services;
 
-public class Doc { public ThemeEntry Entry = null!; public Project Project = null!; public List<string> Undo = new(), Redo = new(); public bool Dirty; public List<string> Notes = new(); }
+/// <summary>The project before a change, and the picture swapped on disk by that change if there was one.</summary>
+public record UndoStep(string Json, FileSwap? Swap = null);
+public class Doc { public ThemeEntry Entry = null!; public Project Project = null!; public List<UndoStep> Undo = new(), Redo = new(); public int SavedAt; public bool Dirty; public List<string> Notes = new(); }
 
 /// <summary>The application without its window. The UI and the control interface both work through this class.</summary>
 public class Studio
@@ -59,24 +61,107 @@ public class Studio
     {
         if (Doc == null) return; var before = Doc.Project.ToJson(); change(Doc.Project); if (before == Doc.Project.ToJson()) return;
         bool join = merge != "" && merge == _merge && (DateTime.Now - _mergeAt).TotalSeconds < 1.2; _merge = merge; _mergeAt = DateTime.Now;
-        if (!join) { Doc.Undo.Add(before); if (Doc.Undo.Count > 200) Doc.Undo.RemoveAt(0); }
-        Doc.Redo.Clear(); Doc.Dirty = true; Push(); Edited?.Invoke();
+        if (!join) Remember(Doc, new(before)); else ClearRedo(Doc);
+        Doc.Dirty = true; Push(); Edited?.Invoke();
     }
+    static void ClearRedo(Doc d) { foreach (var r in d.Redo) r.Swap?.Discard(); d.Redo.Clear(); }
+    static void Remember(Doc d, UndoStep s) { if (d.SavedAt > d.Undo.Count) d.SavedAt = -1; ClearRedo(d); d.Undo.Add(s); if (d.Undo.Count > 200) { d.Undo.RemoveAt(0); if (d.SavedAt >= 0) d.SavedAt--; } }
     public void Undo() => Step(d => d.Undo, d => d.Redo); public void Redo() => Step(d => d.Redo, d => d.Undo);
-    void Step(Func<Doc, List<string>> from, Func<Doc, List<string>> to)
+    void Step(Func<Doc, List<UndoStep>> from, Func<Doc, List<UndoStep>> to)
     {
-        if (Doc == null || from(Doc).Count == 0) return; to(Doc).Add(Doc.Project.ToJson()); var s = from(Doc)[^1]; from(Doc).RemoveAt(from(Doc).Count - 1); Doc.Project = Project.FromJson(s); Doc.Dirty = true; _merge = ""; Push(); Edited?.Invoke(); SelectionChanged?.Invoke();
+        if (Doc == null || from(Doc).Count == 0) return; var s = from(Doc)[^1];
+        if (s.Swap != null) try { NotExporting(Doc.Entry); LetGo(s.Swap.Original, s.Swap.Target); if (from(Doc) == Doc.Undo) s.Swap.Undo(); else s.Swap.Do(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { Push(); Say("The picture could not be changed back: " + e.Message); return; }
+        to(Doc).Add(new(Doc.Project.ToJson(), s.Swap)); from(Doc).RemoveAt(from(Doc).Count - 1); Doc.Project = Project.FromJson(s.Json); Doc.Dirty = true; _merge = ""; Push(); Edited?.Invoke(); SelectionChanged?.Invoke();
     }
-    public void Save(Doc d) { d.Project.Save(d.Entry.ProjectFile); d.Dirty = false; Say($"Saved {d.Entry.Name}"); Edited?.Invoke(); }
+    /// <summary>When changes are thrown away on closing, pictures swapped since the last save go back too.</summary>
+    public void Forget()
+    {
+        foreach (var d in _docs.Values)
+        {
+            if (d.Dirty && d.SavedAt >= 0)
+                try { for (int i = d.Undo.Count - 1; i >= d.SavedAt; i--) d.Undo[i].Swap?.Undo(); for (int i = 0; i < d.SavedAt - d.Undo.Count; i++) d.Redo[^(i + 1)].Swap?.Do(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log($"{d.Entry.Name}: a picture could not be changed back: {e.Message}"); }
+            foreach (var s in d.Undo.Concat(d.Redo)) s.Swap?.Discard();
+        }
+    }
+    /// <summary>A video background is held open by the preview; this closes it so the file can be renamed.</summary>
+    void LetGo(params string[] files) { if (files.Any(FFmpeg.IsVideo)) Player.SetProject(new Project(), Duration); }
+    void NotExporting(ThemeEntry e) { if (Queue.Jobs.Any(j => j.Key.Equals(e.Key, StringComparison.OrdinalIgnoreCase) && j.State is (JobState.Waiting or JobState.Running))) throw new InvalidOperationException("This theme is in the export queue. Wait until its video is finished, or stop it."); }
+
+    /// <summary>Copies a picture into the theme folder and uses it for one element. The original file is renamed as a backup; it stays as it is
+    /// when it is outside the theme folder or another element also uses it.</summary>
+    public string ReplaceImage(string layer, string file)
+    {
+        if (Doc == null) return ""; var d = Doc; var l = d.Project.Layers.First(x => x.Id == layer); if (l.Kind is not (LayerKind.Image or LayerKind.Background)) throw new InvalidOperationException("Only picture and background tracks have a picture to replace.");
+        if (d.Entry.Zip != "") throw new InvalidOperationException("This theme is a zip file, so its pictures cannot be replaced. Clone the theme first; the clone is a normal folder.");
+        NotExporting(d.Entry); file = Path.GetFullPath(file); if (!File.Exists(file)) throw new FileNotFoundException("File not found: " + file); if (ImageInfo.Get(file) == null) throw new InvalidOperationException(Path.GetFileName(file) + " is not a picture that can be read.");
+        string dir = d.Entry.Folder, old = l.Frames.Count > 0 ? "" : l.Source, before = d.Project.ToJson(); if (old != "") old = Path.GetFullPath(old); if (file.Equals(old, StringComparison.OrdinalIgnoreCase)) return "That picture is already used.";
+        int uses = 0; d.Project.MapPaths(p => { if (p != "" && Path.GetFullPath(p).Equals(old, StringComparison.OrdinalIgnoreCase)) uses++; return p; });
+        bool own = old != "" && ThemeFiles.Inside(old, dir) && File.Exists(old), rename = own && uses == 1; FileSwap? swap = null; string target, said;
+        var was = new Project(); was.Layers.Add(l); var prev = was.Clone().Layers[0]; var next = was.Clone().Layers[0]; next.Frames.Clear();
+        if (rename)
+        {
+            target = Path.ChangeExtension(old, Path.GetExtension(file)); if (!target.Equals(old, StringComparison.OrdinalIgnoreCase)) target = ThemeFiles.Free(target); var tmp = Path.Combine(dir, Guid.NewGuid().ToString("N") + ".tmp"); File.Copy(file, tmp);
+            // sizes are read before the old file moves
+            next.Source = file; ThemeFiles.FitLike(prev, next); File.SetLastWriteTimeUtc(tmp, DateTime.UtcNow); swap = new(old, target, tmp, d.Entry.ProjectFile);
+            LetGo(old); try { swap.Do(); } catch { File.Delete(tmp); Push(); throw; }
+            said = $"Picture replaced. The original is kept as {Path.GetFileName(swap.Backup)}";
+        }
+        else
+        {
+            next.Source = file; ThemeFiles.FitLike(prev, next); if (ThemeFiles.Inside(file, dir)) target = file; else { target = ThemeFiles.Free(Path.Combine(dir, Path.GetFileName(file))); File.Copy(file, target); }
+            said = "Picture replaced." + (own ? " The original keeps its name because another track also uses it" : old != "" && File.Exists(old) ? " The original is outside the theme folder and was not touched" : "");
+        }
+        next.Source = target; d.Project.Layers[d.Project.Layers.FindIndex(x => x.Id == layer)] = next; _merge = "";
+        Remember(d, new(before, swap)); d.Dirty = true; Push(); Edited?.Invoke(); Say(said); return said;
+    }
+    public void Save(Doc d) { d.Project.Save(d.Entry.ProjectFile); d.Dirty = false; d.SavedAt = d.Undo.Count; _merge = ""; Say($"Saved {d.Entry.Name}"); Edited?.Invoke(); }
     /// <summary>Forgets the Studio project and reads Theme.xml again. Undo brings the edits back.</summary>
     public void ReloadXml() { if (Doc == null || !(Doc.Entry.Zip != "" || File.Exists(Path.Combine(Doc.Entry.Folder, "Theme.xml")))) return; var p = HyperSpin.Import(Doc.Entry, out Doc.Notes); Edit(q => { Doc.Project = p; }); SelLayer = Project.Layers.LastOrDefault()?.Id ?? ""; SelectionChanged?.Invoke(); }
     public void Select(string layer, string audio = "") { if (SelLayer == layer && SelAudio == audio) return; SelLayer = layer; SelAudio = audio; SelectionChanged?.Invoke(); }
 
+    static string CleanName(string name) { var bad = Path.GetInvalidFileNameChars(); name = new string(name.Where(c => !bad.Contains(c)).ToArray()).Trim().TrimEnd('.', ' '); return name != "" ? name : throw new ArgumentException("The theme needs a name."); }
+    string NewFolder(string name)
+    {
+        name = CleanName(name);
+        var dir = Path.Combine(Set.ThemesRoot, name); if (Directory.Exists(dir)) throw new InvalidOperationException($"A folder called \"{name}\" already exists."); return dir;
+    }
+    /// <summary>Renames a theme and its folder. Unsaved changes, undo steps, picture backups and the chosen LaunchBox game move along.</summary>
+    public ThemeEntry RenameTheme(ThemeEntry e, string name)
+    {
+        name = CleanName(name); if (name == e.Name) return e; if (e.Zip != "") throw new InvalidOperationException("This theme is a zip file, so it has no folder to rename. Clone it under the new name instead.");
+        string from = Path.GetFullPath(e.Folder).TrimEnd('\\'), root = Path.GetFullPath(Set.ThemesRoot).TrimEnd('\\'), to = Path.Combine(Path.GetDirectoryName(from) ?? "", name), oldKey = e.Key, oldName = e.Name; if (from.Equals(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("This theme is the themes folder itself and cannot be renamed here.");
+        if (!from.Equals(to, StringComparison.OrdinalIgnoreCase) && (Directory.Exists(to) || File.Exists(to))) throw new InvalidOperationException($"A folder called \"{name}\" already exists."); NotExporting(e);
+        string Moved(string p) => ThemeFiles.Inside(p, from) ? Path.Combine(to, p[(from.Length + 1)..]) : p; _docs.TryGetValue(oldKey, out var d); bool open = Doc != null && Doc == d; var target = TargetFor(e); string video = Moved(e.Video); var first = d == null && !File.Exists(e.ProjectFile) ? HyperSpin.Open(e) : null;
+        if (open) Player.SetProject(new Project(), Duration);   // lets go of the files the preview is showing
+        try { for (int i = 0; ; i++) try { Directory.Move(from, to); break; } catch (IOException) when (i < 20 && Directory.Exists(from)) { Thread.Sleep(50); } }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { if (open) Push(); throw new IOException("A file in the folder is in use by another program, or the folder is protected. Nothing was changed. (" + x.Message + ")"); }
+        _docs.Remove(oldKey); _docs.Remove(to); foreach (var t in new[] { e, d?.Entry }) if (t != null) { t.Name = name; t.Folder = to; t.Video = video; }
+        if (d != null)
+        {
+            string Json(string s) { var p = Project.FromJson(s); p.MapPaths(Moved); p.Name = name; return p.ToJson(); }
+            d.Project = Project.FromJson(Json(d.Project.ToJson())); foreach (var l in new[] { d.Undo, d.Redo }) for (int i = 0; i < l.Count; i++) { l[i].Swap?.Rebase(Moved); l[i] = l[i] with { Json = Json(l[i].Json) }; }
+            _docs[e.Key] = d; _merge = "";
+        }
+        if (File.Exists(e.ProjectFile)) { var p = Project.Load(e.ProjectFile); p.MapPaths(Moved); p.Name = name; p.Save(e.ProjectFile); }
+        if (Set.Targets.Remove(oldKey, out var chosen)) Set.Targets[e.Key] = chosen;
+        foreach (var j in Queue.Jobs.Where(j => j.Key.Equals(oldKey, StringComparison.OrdinalIgnoreCase))) { j.Key = e.Key; j.Load = () => HyperSpin.Open(e); }
+        Rescan(); var now = Themes.First(t => t.Folder.Equals(to, StringComparison.OrdinalIgnoreCase));
+        // without a saved project the game video is found by name, which may now pick another one
+        if (first != null && !now.Video.Equals(video, StringComparison.OrdinalIgnoreCase)) { first.MapPaths(Moved); first.Name = name; first.Save(now.ProjectFile); }
+        if (target != null && TargetFor(now) == null) Set.Targets[now.Key] = target; Set.Save();
+        if (open) { Push(); Opened?.Invoke(); SelectionChanged?.Invoke(); } Say($"Renamed {oldName} to {name}"); LibraryChanged?.Invoke(); return now;
+    }
+    /// <summary>Copies a theme with all its files, including changes that are not saved yet, and opens the copy. A zipped theme becomes a normal folder.</summary>
+    public ThemeEntry CloneTheme(ThemeEntry src, string name)
+    {
+        var dir = NewFolder(name); name = Path.GetFileName(dir); var p = _docs.TryGetValue(src.Key, out var d) ? d.Project : HyperSpin.Open(src); var from = src.Zip != "" ? HyperSpin.Unzip(src.Zip) : src.Folder;
+        _docs.Remove(dir); Directory.CreateDirectory(dir); try { var c = ThemeFiles.Copy(from, dir, p); c.Name = name; c.Save(Path.Combine(dir, "ThemeStudio.json")); } catch { Directory.Delete(dir, true); throw; }
+        Rescan(); var e = Themes.First(t => t.Folder.Equals(dir, StringComparison.OrdinalIgnoreCase)); Open(e); Say($"Cloned {src.Name} as {name}"); return e;
+    }
+    public string CloneName(string name) { var n = name + " copy"; for (int i = 2; Directory.Exists(Path.Combine(Set.ThemesRoot, n)); i++) n = $"{name} copy {i}"; return n; }
     public ThemeEntry NewTheme(string name)
     {
-        var bad = Path.GetInvalidFileNameChars(); name = new string(name.Where(c => !bad.Contains(c)).ToArray()).Trim().TrimEnd('.'); if (name == "") throw new ArgumentException("The theme needs a name.");
-        var dir = Path.Combine(Set.ThemesRoot, name); if (Directory.Exists(dir)) throw new InvalidOperationException($"A folder called \"{name}\" already exists.");
-        Directory.CreateDirectory(dir); new Project { Name = name }.Save(Path.Combine(dir, "ThemeStudio.json")); Rescan(); var e = Themes.First(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)); Open(e); return e;
+        var dir = NewFolder(name); name = Path.GetFileName(dir); _docs.Remove(dir); Directory.CreateDirectory(dir); new Project { Name = name }.Save(Path.Combine(dir, "ThemeStudio.json")); Rescan(); var e = Themes.First(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)); Open(e); return e;
     }
     public Layer MakeLayer(LayerKind k, string source = "")
     {

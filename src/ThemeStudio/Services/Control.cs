@@ -86,6 +86,9 @@ public sealed class ControlServer : IDisposable
             case "rescan": _s.Rescan(); return N(_s.Themes.Count);
             case "open": _s.Open(Theme(S(o, "name"))); return Summary();
             case "new_theme": _s.NewTheme(S(o, "name")); return Summary();
+            case "clone_theme": _s.CloneTheme(o["name"] != null ? Theme(S(o, "name")) : _s.Doc?.Entry ?? throw new Exception("name is missing"), S(o, "new_name")); return Summary();
+            case "rename_theme": _s.RenameTheme(o["name"] != null ? Theme(S(o, "name")) : _s.Themes.FirstOrDefault(t => t.Key == _s.Doc?.Entry.Key) ?? _s.Doc?.Entry ?? throw new Exception("name is missing"), S(o, "new_name")); return N(_s.Doc?.Entry.Folder);
+            case "replace_image": NeedDoc(); { var l = Lay(S(o, "element")); var said = _s.ReplaceImage(l.Id, S(o, "path")); return N(new { said, element = Describe(Lay(l.Id), pl.Time), file = Lay(l.Id).Source }); }
             case "project": NeedDoc(); return N(_s.Project);
             case "set_project": NeedDoc(); { var body = o["project"]?.AsObject() ?? throw new Exception("project is missing"); var n = Project.FromJson(body.ToJsonString()); foreach (var l in n.Layers) Validate(l); _s.Edit(p => { p.Layers = n.Layers; p.Audio = n.Audio; p.Duration = n.Duration; p.LayoutMode = n.LayoutMode; p.BackgroundFx = n.BackgroundFx; p.MotionSpeed = n.MotionSpeed; p.FadeLength = n.FadeLength; p.MasterVolume = n.MasterVolume; p.FadeOut = n.FadeOut; }); return Summary(); }
             case "theme_settings": NeedDoc(); { var set = o["set"]!.AsObject(); if (set.Any(k => k.Key is "Layers" or "Audio")) throw new Exception("Use the element and sound commands for those."); var n = Merge(_s.Project, set, "theme"); _s.Edit(p => { p.Duration = n.Duration; p.LayoutMode = n.LayoutMode; p.BackgroundFx = n.BackgroundFx; p.MotionSpeed = n.MotionSpeed; p.FadeLength = n.FadeLength; p.MasterVolume = n.MasterVolume; p.FadeOut = n.FadeOut; }); return N(_s.Duration); }
@@ -151,7 +154,7 @@ public sealed class ControlServer : IDisposable
     public static readonly Dictionary<string, string> Commands = new()
     {
         ["help"] = "list commands", ["state"] = "what is open, playhead, playback and queue", ["options"] = "every valid animation, filter, preset, easing and all element settings with defaults",
-        ["library"] = "{filter?} list themes", ["rescan"] = "read the themes folder again", ["open"] = "{name}", ["new_theme"] = "{name} create an empty theme folder and open it",
+        ["library"] = "{filter?} list themes", ["rescan"] = "read the themes folder again", ["open"] = "{name}", ["new_theme"] = "{name} create an empty theme folder and open it", ["clone_theme"] = "{name?,new_name} copy a theme with all its files and open the copy", ["rename_theme"] = "{name?,new_name} rename a theme and its folder", ["replace_image"] = "{element,path} copy a picture into the theme folder and use it; the original is renamed as a backup",
         ["project"] = "the complete open theme as JSON", ["set_project"] = "{project} replace everything", ["theme_settings"] = "{set:{Duration,MasterVolume,FadeOut,BackgroundFx,LayoutMode,MotionSpeed,FadeLength}}",
         ["add"] = "{kind:Background|Image|Video|Text|Particles, preset?, index?, set:{...}} add an element", ["update"] = "{element, set:{...}} change any settings (see options.layerDefaults)", ["remove"] = "{element}", ["move"] = "{element,index} 0 = bottom", ["key"] = "{element,property,time,value,ease?} set a keyframe, or remove:true",
         ["add_sound"] = "{set:{Path,Start,Volume,TrimIn,Length,FadeIn,FadeOut,Duck,Loop}}", ["update_sound"] = "{sound,set}", ["remove_sound"] = "{sound}", ["select"] = "{element|sound}",

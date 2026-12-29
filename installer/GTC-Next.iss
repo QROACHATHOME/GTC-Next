@@ -1,6 +1,6 @@
 ; Build the app first:  dotnet publish src/ThemeStudio -c Release -o dist/app --self-contained true
 ; Then:                 ISCC installer\GTC-Next.iss
-#define AppVersion "1.0.1"
+#define AppVersion "1.1.0"
 [Setup]
 AppId={{6B0E3C52-3D0B-4B7E-9A51-0F5C7C2B8E11}
 AppName=GTC-Next

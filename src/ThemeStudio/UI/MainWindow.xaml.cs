@@ -16,14 +16,14 @@ public class LibItem { public ThemeEntry E = null!; public string Title { get; s
 public partial class MainWindow : Window
 {
     readonly Studio _s = new(); readonly Stage _stage; readonly Inspector _ins; readonly TextBlock _title = new() { FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 16, 0) }, _time = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 12, 0), FontFamily = new("Consolas"), FontSize = 14 };
-    readonly Button _play, _undo, _redo, _save, _start, _pause; readonly Slider _vol = new() { Width = 120, Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center, IsMoveToPointEnabled = true, ToolTip = "Preview volume (does not change the export)" }; readonly CheckBox _mute = new() { Content = "Mute", MinWidth = 0, Margin = new(0, 0, 10, 0) }; bool _fill; readonly ControlServer _ctl; readonly bool _quitting = false;
+    readonly Button _play, _undo, _redo, _save, _start, _pause; readonly Slider _vol = new() { Width = 120, Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center, IsMoveToPointEnabled = true, ToolTip = "Preview volume (does not change the export)" }; readonly CheckBox _mute = new() { Content = "Mute", MinWidth = 0, Margin = new(0, 0, 10, 0) }; bool _fill; readonly ControlServer _ctl; readonly bool _quitting = false; readonly Timeline _tl;
 
     public MainWindow()
     {
-        InitializeComponent(); _stage = new(_s); StageHost.Child = _stage; TlHost.Child = new Timeline(_s); _ins = new(_s, this); ElHost.Content = _ins.Element.Panel; ThHost.Content = _ins.Theme.Panel; ExHost.Content = _ins.Export.Panel;
+        InitializeComponent(); _stage = new(_s); StageHost.Child = _stage; _tl = new(_s); _tl.MenuAsked += TrackMenu; var tl = new DockPanel(); DockPanel.SetDock(_tl.Bar, Dock.Right); tl.Children.Add(_tl.Bar); tl.Children.Add(_tl); TlHost.Child = tl; _ins = new(_s, this); ElHost.Content = _ins.Element.Panel; ThHost.Content = _ins.Theme.Panel; ExHost.Content = _ins.Export.Panel;
         TopLeft.Children.Add(_title); _save = T.Btn("Save", Save, "Ctrl+S"); _undo = T.Btn("Undo", _s.Undo, "Ctrl+Z"); _redo = T.Btn("Redo", _s.Redo, "Ctrl+Y"); foreach (var b in new[] { _save, _undo, _redo }) TopLeft.Children.Add(b);
         TopRight.Children.Add(T.Btn("Open theme folder", () => { if (_s.Doc != null) Process.Start("explorer.exe", _s.Doc.Entry.Zip != "" ? $"/select,\"{_s.Doc.Entry.Zip}\"" : $"\"{_s.Doc.Entry.Folder}\""); })); TopRight.Children.Add(T.Btn("Settings", () => { if (Dialogs.Settings(this, _s.Set)) { _s.Rescan(); _ = _s.LoadLaunchBox(); } }));
-        LibButtons.Children.Add(T.Btn("Add to queue", () => Queue(Lib.SelectedItems.Cast<LibItem>()), "Adds every selected theme. Shift-click or Ctrl-click to select several.", true)); LibButtons.Children.Add(T.Btn("New theme", NewTheme)); LibButtons.Children.Add(T.Btn("Refresh", _s.Rescan)); foreach (Button b in LibButtons.Children) b.Margin = new(0, 0, 6, 6);
+        LibButtons.Children.Add(T.Btn("Add to queue", () => Queue(Lib.SelectedItems.Cast<LibItem>()), "Adds every selected theme. Shift-click or Ctrl-click to select several.", true)); LibButtons.Children.Add(T.Btn("New theme", NewTheme)); LibButtons.Children.Add(T.Btn("Clone theme", () => Clone(null), "Makes a copy of the open theme with all its files, so you can change it freely")); LibButtons.Children.Add(T.Btn("Rename", () => Rename(null), "F2 · Renames the open theme and its folder")); var lm = new ContextMenu(); var lc = new MenuItem { Header = "Clone theme…" }; lm.Items.Add(lc); lc.Click += (_, _) => Clone(_libHit); var lr = new MenuItem { Header = "Rename theme…", InputGestureText = "F2" }; lm.Items.Add(lr); lr.Click += (_, _) => Rename(_libHit); Lib.ContextMenu = lm; Lib.PreviewMouseRightButtonDown += (_, e) => { _libHit = (ItemsControl.ContainerFromElement(Lib, (DependencyObject)e.OriginalSource) as ListBoxItem)?.Content as LibItem; e.Handled = true; }; Lib.ContextMenuOpening += (_, e) => { if (_libHit == null) e.Handled = true; }; LibButtons.Children.Add(T.Btn("Refresh", _s.Rescan)); foreach (Button b in LibButtons.Children) b.Margin = new(0, 0, 6, 6);
         _play = T.Btn("▶  Play", Toggle, "Space", true); _play.Width = 92; PlayHost.Children.Add(_play); PlayHost.Children.Add(T.Btn("■  Stop", () => { _s.Player.Pause(); _s.Player.Seek(0); }, "Stop and go back to the start")); PlayHost.Children.Add(_time);
         var loop = new CheckBox { Content = "Loop", MinWidth = 0, IsChecked = true, Margin = new(0, 0, 12, 0) }; loop.Click += (_, _) => _s.Player.Loop = loop.IsChecked == true; PlayHost.Children.Add(loop); var hd = new CheckBox { Content = "Handles", MinWidth = 0, IsChecked = true }; hd.Click += (_, _) => { _stage.ShowHandles = hd.IsChecked == true; _s.Player.Refresh(); }; PlayHost.Children.Add(hd);
         var q = new ComboBox { ItemsSource = new[] { "Auto", "540p", "720p", "1080p" }, SelectedItem = _s.Set.PreviewQuality, Margin = new(0, 0, 14, 0), ToolTip = "Preview sharpness" }; q.SelectionChanged += (_, _) => { _s.Set.PreviewQuality = (string)q.SelectedItem; PreviewSize(); }; VolHost.Children.Add(q); VolHost.Children.Add(_mute); VolHost.Children.Add(_vol); _vol.Value = _s.Set.PreviewVolume; _mute.IsChecked = _s.Set.PreviewMuted; _vol.ValueChanged += (_, e) => { _s.Player.Volume = e.NewValue * e.NewValue; _s.Set.PreviewVolume = e.NewValue; }; _s.Player.Volume = _vol.Value * _vol.Value; _mute.Click += (_, _) => _s.Player.Muted = _s.Set.PreviewMuted = _mute.IsChecked == true;
@@ -49,6 +49,32 @@ public partial class MainWindow : Window
     void OpenTheme(ThemeEntry e) { try { bool p = _s.Player.Playing; _s.Player.Pause(); _s.Open(e); if (p) _s.Player.Play(); } catch (Exception x) { _s.Say($"{e.Name} could not be opened: {x.Message}"); } }
     void Queue(IEnumerable<LibItem> l) { var a = l.ToList(); foreach (var i in a) _s.Enqueue(i.E); if (a.Count > 0) { Bottom.SelectedItem = QueueTab; if (!_s.Queue.Active) Status.Text = $"{a.Count} added. Press Start when you are ready."; } }
     void NewTheme() { if (Dialogs.Ask(this, "New theme", "Name (a folder with this name is made in your themes folder)") is { } n) try { _s.NewTheme(n); } catch (Exception e) { _s.Say(e.Message); } }
+    LibItem? _libHit;
+    void Clone(LibItem? i)
+    {
+        var e = i?.E ?? _s.Doc?.Entry; if (e == null || Dialogs.Ask(this, "Clone " + e.Name, "Name for the copy (all files are copied to a new folder)", _s.CloneName(e.Name)) is not { } n) return;
+        Mouse.OverrideCursor = Cursors.Wait; try { _s.Player.Pause(); _s.CloneTheme(e, n); } catch (Exception x) { _s.Say("Not cloned: " + x.Message); } finally { Mouse.OverrideCursor = null; }
+    }
+    void Rename(LibItem? i)
+    {
+        var e = i?.E ?? _s.Doc?.Entry; if (e == null || Dialogs.Ask(this, "Rename " + e.Name, "New name (the theme's folder is renamed too)", e.Name) is not { } n || n == e.Name) return;
+        try { _s.RenameTheme(e, n); } catch (Exception x) { _s.Say("Not renamed: " + x.Message); MessageBox.Show(this, x.Message, "Rename theme", MessageBoxButton.OK, MessageBoxImage.Information); }
+    }
+    void ReplaceImage(string id)
+    {
+        if (_s.Project.Layers.FirstOrDefault(l => l.Id == id) is not { } l || Dialogs.Files(this, Dialogs.Images, false, _pictures ?? _s.Doc?.Entry.Folder).FirstOrDefault() is not { } f) return;
+        _pictures = Path.GetDirectoryName(f); try { _s.ReplaceImage(id, f); } catch (Exception x) { _s.Say("Not replaced: " + x.Message); MessageBox.Show(this, x.Message, "Replace image", MessageBoxButton.OK, MessageBoxImage.Information); }
+    }
+    string? _pictures;
+    void TrackMenu(Layer? l, AudioClip? a)
+    {
+        var m = new ContextMenu(); void I(string n, Action f, string key = "") { var i = new MenuItem { Header = n, InputGestureText = key }; i.Click += (_, _) => f(); m.Items.Add(i); }
+        if (l?.Kind is LayerKind.Image or LayerKind.Background) { I("Replace image…", () => ReplaceImage(l.Id)); m.Items.Add(new Separator()); }
+        I("Duplicate", Duplicate, "Ctrl+D"); if (l != null) { I("Bring forward", () => Move(1)); I("Send back", () => Move(-1)); I(l.Visible ? "Hide" : "Show", () => _s.Edit(p => { if (p.Layers.FirstOrDefault(x => x.Id == l.Id) is { } q) q.Visible = !q.Visible; })); } else if (a != null) I(a.Muted ? "Unmute" : "Mute", () => _s.Edit(p => { if (p.Audio.FirstOrDefault(x => x.Id == a.Id) is { } q) q.Muted = !q.Muted; }));
+        I("Delete", Delete, "Delete"); m.PlacementTarget = _tl; m.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint; m.IsOpen = true;
+    }
+    /// <summary>Leaves a number field first, so a half-typed value is not put back afterwards.</summary>
+    void UndoRedo(Action a) { if (Keyboard.FocusedElement is TextBox && !_tl.Focus()) Keyboard.ClearFocus(); a(); }
     void Save() { if (_s.Doc != null) try { _s.Save(_s.Doc); FillLib(); } catch (Exception e) { _s.Say("Not saved: " + e.Message); } }
     void Toggle() { if (_s.Player.Playing) _s.Player.Pause(); else _s.Player.Play(); }
     void Step(int d) { if (Lib.Items.Count == 0) return; int i = Lib.Items.Cast<LibItem>().ToList().FindIndex(x => x.E.Key == _s.Doc?.Entry.Key); i = Math.Clamp(i + d, 0, Lib.Items.Count - 1); if (((LibItem)Lib.Items[i]).E.Key != _s.Doc?.Entry.Key) OpenTheme(((LibItem)Lib.Items[i]).E); }
@@ -56,7 +82,7 @@ public partial class MainWindow : Window
 
     void BuildTimelineBar()
     {
-        var add = T.Btn("Add  ▾", () => { }, primary: true); var m = new ContextMenu(); void I(string n, Action a, MenuItem? p = null) { var i = new MenuItem { Header = n }; i.Click += (_, _) => a(); ((ItemsControl?)p ?? m).Items.Add(i); }
+        var add = T.Btn("Add track  ▾", () => { }, primary: true); var m = new ContextMenu(); void I(string n, Action a, MenuItem? p = null) { var i = new MenuItem { Header = n }; i.Click += (_, _) => a(); ((ItemsControl?)p ?? m).Items.Add(i); }
         I("Picture…", () => { foreach (var f in Dialogs.Files(this, Dialogs.Images, true, _s.Doc?.Entry.Folder)) _s.AddLayer(_s.MakeLayer(LayerKind.Image, f)); }); I("Video…", () => { foreach (var f in Dialogs.Files(this, Dialogs.Videos, true, _s.Doc?.Entry.Folder)) _s.AddLayer(_s.MakeLayer(LayerKind.Video, f)); }); I("Text", () => _s.AddLayer(_s.MakeLayer(LayerKind.Text))); I("Sound…", () => { foreach (var f in Dialogs.Files(this, Dialogs.Sounds, true, _s.Doc?.Entry.Folder)) AddSound(f); }); I("Background…", () => { if (Dialogs.Files(this, "Pictures and videos|*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.webm;*.mov").FirstOrDefault() is { } f) _s.AddLayer(_s.MakeLayer(LayerKind.Background, f)); });
         var pm = new MenuItem { Header = "Particles" }; m.Items.Add(pm); foreach (var n in Particles.Presets.Keys) I(n, () => { var l = _s.MakeLayer(LayerKind.Particles); l.Particles = Particles.Presets[n](); l.Name = n; l.Y = Particles.PresetY(n); _s.AddLayer(l); }, pm);
         add.Click += (_, _) => { m.PlacementTarget = add; m.IsOpen = true; }; TlBar.Children.Add(add); TlBar.Children.Add(T.Btn("Duplicate", Duplicate, "Ctrl+D")); TlBar.Children.Add(T.Btn("Bring forward", () => Move(1))); TlBar.Children.Add(T.Btn("Send back", () => Move(-1))); TlBar.Children.Add(T.Btn("Delete", Delete, "Delete")); TlBar.Children.Add(new TextBlock { Text = "Ctrl+wheel zooms · Shift+wheel scrolls · hold Shift while dragging for fine steps", Foreground = T.Dim, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 0, 0) });
@@ -69,13 +95,13 @@ public partial class MainWindow : Window
 
     void Keys(object o, KeyEventArgs e)
     {
-        bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control), typing = Keyboard.FocusedElement is TextBox { IsReadOnly: false };
-        if (ctrl) { switch (e.Key) { case WKey.S: Save(); break; case WKey.Z when !typing: _s.Undo(); break; case WKey.Y when !typing: _s.Redo(); break; case WKey.D: Duplicate(); break; default: return; } e.Handled = true; return; }
-        if (typing) return; switch (e.Key) { case WKey.Space: Toggle(); break; case WKey.Home: _s.Player.Seek(0); break; case WKey.OemComma: _s.Player.Pause(); _s.Player.Seek(_s.Player.Time - 1 / _s.Set.Export.Fps); break; case WKey.OemPeriod: _s.Player.Pause(); _s.Player.Seek(_s.Player.Time + 1 / _s.Set.Export.Fps); break; case WKey.Delete when Keyboard.FocusedElement is Timeline or Stage: Delete(); break; default: return; } e.Handled = true;
+        bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control), typing = Keyboard.FocusedElement is TextBox { IsReadOnly: false }, own = Keyboard.FocusedElement is TextBox { IsReadOnly: false, IsUndoEnabled: true };
+        if (ctrl) { switch (e.Key) { case WKey.S: Save(); break; case WKey.Z when !own: UndoRedo(_s.Undo); break; case WKey.Y when !own: UndoRedo(_s.Redo); break; case WKey.D: Duplicate(); break; default: return; } e.Handled = true; return; }
+        if (e.Key == WKey.F2) { Rename(null); e.Handled = true; return; } if (typing) return; switch (e.Key) { case WKey.Space: Toggle(); break; case WKey.Home: _s.Player.Seek(0); break; case WKey.OemComma: _s.Player.Pause(); _s.Player.Seek(_s.Player.Time - 1 / _s.Set.Export.Fps); break; case WKey.OemPeriod: _s.Player.Pause(); _s.Player.Seek(_s.Player.Time + 1 / _s.Set.Export.Fps); break; case WKey.Delete when Keyboard.FocusedElement is Timeline or Stage: Delete(); break; default: return; } e.Handled = true;
     }
     double _shown = -1, _shownLength = -1;
     void Tick() { double t = _s.Player.Time, d = _s.Duration; _play.Content = _s.Player.Playing ? "❚❚  Pause" : "▶  Play"; if (t != _shown || d != _shownLength) { _shown = t; _shownLength = d; _time.Text = $"{t,6:0.00} / {d:0.00} s"; if (!_s.Player.Playing) _ins.Element.Refresh(); } Perf.Text = _s.Player.Error != "" ? _s.Player.Error : (_s.Player.Playing ? $"{_s.Player.Fps:0} fps · " : "") + (_s.Player.Gpu ? "GPU" : "CPU"); }
-    void FillTitle() { _title.Text = _s.Doc == null ? "No theme open" : _s.Doc.Entry.Name + (_s.Doc.Dirty ? " •" : ""); _save.IsEnabled = _s.Doc?.Dirty == true; _undo.IsEnabled = _s.Doc?.Undo.Count > 0; _redo.IsEnabled = _s.Doc?.Redo.Count > 0; }
+    void FillTitle() { _title.Text = _s.Doc == null ? "No theme open" : _s.Doc.Entry.Name + (_s.Doc.Dirty ? " •" : ""); _save.IsEnabled = _s.Doc?.Dirty == true; int u = _s.Doc?.Undo.Count ?? 0, r = _s.Doc?.Redo.Count ?? 0; _undo.IsEnabled = u > 0; _redo.IsEnabled = r > 0; _undo.ToolTip = $"Ctrl+Z · {u} {(u == 1 ? "step" : "steps")} can be undone"; _redo.ToolTip = $"Ctrl+Y · {r} {(r == 1 ? "step" : "steps")} can be redone"; }
     void FillLib()
     {
         _fill = true; var keep = Lib.SelectedItems.Cast<LibItem>().Select(i => i.E.Key).ToHashSet(); string f = Search.Text.Trim(); Lib.ItemsSource = _s.Themes.Where(t => f == "" || t.Name.Contains(f, StringComparison.OrdinalIgnoreCase)).Select(t => new LibItem { E = t, Title = t.Name + (_s.IsDirty(t) ? " •" : ""), Tags = string.Join("  ", new[] { File.Exists(t.ProjectFile) ? "edited" : "", File.Exists(_s.Set.OutputFor(t.Name)) ? "exported" : "" }.Where(s => s != "")) }).ToList();
@@ -88,6 +114,6 @@ public partial class MainWindow : Window
     {
         if (_quitting) return; if (_s.Queue.Jobs.Any(j => j.State == JobState.Running) && MessageBox.Show(this, "A video is still exporting. Stop it and close?", Title, MessageBoxButton.OKCancel) != MessageBoxResult.OK) { e.Cancel = true; return; }
         var u = _s.Unsaved.ToList(); if (u.Count > 0) { var r = MessageBox.Show(this, $"Save changes to {string.Join(", ", u.Take(6).Select(d => d.Entry.Name))}{(u.Count > 6 ? "…" : "")}?", Title, MessageBoxButton.YesNoCancel); if (r == MessageBoxResult.Cancel) { e.Cancel = true; return; } if (r == MessageBoxResult.Yes) foreach (var d in u) _s.Save(d); }
-        _s.Queue.StopAll(); for (int i = 0; i < 30 && _s.Queue.Jobs.Any(j => j.State == JobState.Running); i++) { Dispatcher.Invoke(() => { }, DispatcherPriority.Background); Thread.Sleep(100); } _s.Set.Save(); _ctl.Dispose(); _s.Player.Dispose();
+        _s.Queue.StopAll(); _s.Player.Pause(); for (int i = 0; i < 30 && _s.Queue.Jobs.Any(j => j.State == JobState.Running); i++) { Dispatcher.Invoke(() => { }, DispatcherPriority.Background); Thread.Sleep(100); } _s.Set.Save(); _ctl.Dispose(); _s.Player.Dispose(); _s.Forget();
     }
 }

@@ -19,7 +19,7 @@
     <ApplicationIcon>GTC-Next.ico</ApplicationIcon>
     <PathMap>$(MSBuildProjectDirectory)=/src</PathMap>
     <DebugType>none</DebugType>
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
     <NoWarn>$(NoWarn);WPF0001;CS1591</NoWarn>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

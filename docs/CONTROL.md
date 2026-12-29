@@ -25,8 +25,8 @@ Add `launch` after `-` to open the app when it is not running. Answers are `{"ok
 ## Typical order
 1. `options` – every animation, filter, preset and setting.
 2. `media` with a folder – size, visible area and main colour of each picture; length of each video.
-3. `new_theme` or `open`, then `import` files into it.
-4. `add`, `update`, `key`, `add_sound`, `theme_settings`.
+3. `new_theme`, `open` or `clone_theme`, then `import` files into it. `rename_theme` renames the folder too.
+4. `add`, `update`, `replace_image`, `key`, `add_sound`, `theme_settings`.
 5. `inspect` with `times` – for each element: visible or not, phase, opacity, box in output pixels, share on screen. For particles: how many are on screen and how large.
 6. `save`, then `queue` and `queue_status`.
 
