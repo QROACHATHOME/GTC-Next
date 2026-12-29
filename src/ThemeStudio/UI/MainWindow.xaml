@@ -20,6 +20,7 @@
       <Grid.ColumnDefinitions><ColumnDefinition Width="290" MinWidth="200"/><ColumnDefinition Width="4"/><ColumnDefinition MinWidth="420"/><ColumnDefinition Width="4"/><ColumnDefinition Width="356" MinWidth="300"/></Grid.ColumnDefinitions>
       <DockPanel Background="{StaticResource PanelB}">
         <Grid DockPanel.Dock="Top" Margin="10,10,10,6"><TextBox x:Name="Search"/><TextBlock x:Name="SearchHint" Text="Search themes" Foreground="{StaticResource DimB}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0"/></Grid>
+        <ComboBox x:Name="Cat" DockPanel.Dock="Top" Margin="10,0,10,6" HorizontalAlignment="Stretch" MaxDropDownHeight="520" ToolTip="Show one category. Right-click a theme to change its category."/>
         <WrapPanel x:Name="LibButtons" DockPanel.Dock="Bottom" Margin="10,8,4,4"/>
         <TextBlock x:Name="LibCount" DockPanel.Dock="Bottom" Foreground="{StaticResource DimB}" FontSize="12" Margin="12,6,10,0"/>
         <ListBox x:Name="Lib" SelectionMode="Extended" Margin="4,0" BorderThickness="0" Background="Transparent" VirtualizingPanel.IsVirtualizing="True" HorizontalContentAlignment="Stretch">

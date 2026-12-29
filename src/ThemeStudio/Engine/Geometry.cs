@@ -7,13 +7,15 @@ namespace ThemeStudio.Engine;
 /// <summary>Size of a picture and where its visible pixels are. HyperSpin art is mostly full-canvas PNGs with a lot of empty space.</summary>
 public class ImageInfo
 {
-    public int W, H; public SKRect Opaque; public double Coverage; public string MainColor = "#000000"; byte[] _a = Array.Empty<byte>(); int _mw, _mh;
+    public int W, H, Frames = 1; public double Length; public SKRect Opaque; public double Coverage; public string MainColor = "#000000"; byte[] _a = Array.Empty<byte>(); int _mw, _mh;
     static readonly ConcurrentDictionary<string, ImageInfo?> _c = new();
     public static ImageInfo? Get(string path) => path == "" || !File.Exists(path) ? null : _c.GetOrAdd(path + "|" + File.GetLastWriteTimeUtc(path).Ticks, _ => { try { return Read(path); } catch { return null; } });
+    /// <summary>When each frame ends, in seconds. Like web browsers, frames without a usable time last a tenth of a second.</summary>
+    public static double[] FrameEnds(SKCodec c) { double end = 0; return c.FrameInfo.Select(f => end += (f.Duration <= 10 ? 100 : f.Duration) / 1000.0).ToArray(); }
     static ImageInfo? Read(string path)
     {
         using var codec = SKCodec.Create(path); if (codec == null) return null;
-        var i = new ImageInfo { W = codec.Info.Width, H = codec.Info.Height }; using var full = SKBitmap.Decode(path); if (full == null) return null;
+        var i = new ImageInfo { W = codec.Info.Width, H = codec.Info.Height }; if (codec.FrameCount > 1) { i.Frames = codec.FrameCount; i.Length = FrameEnds(codec)[^1]; } using var full = SKBitmap.Decode(path); if (full == null) return null; if (i.Frames > 1) AddFrames(codec, full);
         double k = Math.Min(1, 256.0 / Math.Max(i.W, i.H)); i._mw = Math.Max(1, (int)(i.W * k)); i._mh = Math.Max(1, (int)(i.H * k));
         using var s = full.Resize(new SKImageInfo(i._mw, i._mh, SKColorType.Rgba8888, SKAlphaType.Unpremul), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         i._a = new byte[i._mw * i._mh]; int x0 = i._mw, y0 = i._mh, x1 = -1, y1 = -1, n = 0; double r = 0, g = 0, b = 0, wt = 0;
@@ -26,6 +28,12 @@ public class ImageInfo
         i.Coverage = n / (double)(i._mw * i._mh); i.Opaque = x1 < 0 ? new(0, 0, i.W, i.H) : new((float)(x0 / k), (float)(y0 / k), (float)Math.Min(i.W, (x1 + 1) / k), (float)Math.Min(i.H, (y1 + 1) / k));
         if (wt > 0) i.MainColor = new SKColor((byte)(r / wt), (byte)(g / wt), (byte)(b / wt)).ToString().Replace("#ff", "#").ToUpperInvariant();
         return i;
+    }
+    /// <summary>Adds what a few later frames show, so the visible area is not just that of the first one.</summary>
+    static void AddFrames(SKCodec codec, SKBitmap full)
+    {
+        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Premul); int n = codec.FrameCount, last = 0; using var cv = new SKCanvas(full); using var b = new SKBitmap(info); using var under = new SKPaint { BlendMode = SKBlendMode.DstOver };
+        for (int k = 1; k <= 6; k++) { int f = k * (n - 1) / 6; if (f == last) continue; last = f; b.Erase(SKColors.Transparent); if (codec.GetPixels(info, b.GetPixels(), new SKCodecOptions(f)) == SKCodecResult.Success) cv.DrawBitmap(b, 0, 0, under); }
     }
     /// <summary>u, v in 0..1</summary>
     public bool Solid(double u, double v) => u is >= 0 and < 1 && v is >= 0 and < 1 && _a[(int)(v * _mh) * _mw + (int)(u * _mw)] > 40;

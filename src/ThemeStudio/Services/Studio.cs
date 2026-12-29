@@ -31,17 +31,33 @@ public class Studio
     public void Log(string s) { s = DateTime.Now.ToString("HH:mm:ss  ") + s; lock (LogLines) { LogLines.Add(s); if (LogLines.Count > 2000) LogLines.RemoveRange(0, 500); } Logged?.Invoke(s); }
     public void Say(string s) { Log(s); Message?.Invoke(s); }
 
-    public void Rescan() { Themes = HyperSpin.Scan(Set.ThemesRoot); Log($"{Themes.Count} themes in {Set.ThemesRoot}"); LibraryChanged?.Invoke(); }
+    public void Rescan() { _cats.Clear(); Themes = HyperSpin.Scan(Set.ThemesRoot); Log($"{Themes.Count} themes in {Set.ThemesRoot}"); LibraryChanged?.Invoke(); }
     public async Task LoadLaunchBox()
     {
         Lb = null; var root = Set.LaunchBox; if (root == "") return; var lb = await Task.Run(() => { try { return LaunchBox.Load(root); } catch (Exception e) { Log("LaunchBox could not be read: " + e.Message); return null; } });
-        Lb = lb; Log(lb == null ? "LaunchBox was not found in " + root : $"LaunchBox: {lb.Games.Count:N0} games read"); LibraryChanged?.Invoke();
+        Lb = lb; _cats.Clear(); Log(lb == null ? "LaunchBox was not found in " + root : $"LaunchBox: {lb.Games.Count:N0} games read"); LibraryChanged?.Invoke();
     }
     /// <summary>The user's own choice if there is one, otherwise the match only when it is unambiguous.</summary>
     public LbTarget? TargetFor(ThemeEntry e)
     {
         if (Set.Targets.TryGetValue(e.Key, out var t)) return t; if (Lb == null) return null;
         var m = Lb.Match(e.Name, Path.GetFileNameWithoutExtension(e.Video)); return m.Count == 1 ? new() { Platform = m[0].Platform, Title = m[0].Title, Rom = m[0].Rom } : null;
+    }
+    public const string NoCategory = "No category"; readonly Dictionary<string, string> _cats = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The user's own category, otherwise the LaunchBox platform: from the chosen game, a name such as "Game (Arcade)", or an unambiguous match.</summary>
+    public string CategoryOf(ThemeEntry e)
+    {
+        if (_cats.TryGetValue(e.Key, out var c)) return c;
+        if (!Set.Categories.TryGetValue(e.Key, out c)) c = Set.Targets.TryGetValue(e.Key, out var t) ? t.Platform : Lb == null ? null : Lb.PlatformIn(e.Name) ?? TargetFor(e)?.Platform;
+        return _cats[e.Key] = string.IsNullOrWhiteSpace(c) ? NoCategory : c;
+    }
+    public List<(string Name, int Count)> Categories() => Themes.GroupBy(CategoryOf, StringComparer.OrdinalIgnoreCase).Select(g => (g.Key, g.Count())).OrderBy(g => g.Key == NoCategory).ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase).ToList();
+    /// <summary>Only a label in this app: no folder is moved. An empty name goes back to the automatic category.</summary>
+    public void SetCategory(IEnumerable<ThemeEntry> themes, string name)
+    {
+        name = name.Trim(); int n = 0; if (name.Equals(NoCategory, StringComparison.OrdinalIgnoreCase)) name = NoCategory; else name = Categories().FirstOrDefault(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Name ?? name;
+        foreach (var e in themes) { if (name == "") Set.Categories.Remove(e.Key); else Set.Categories[e.Key] = name; _cats.Remove(e.Key); n++; }
+        Set.Save(); Say(name == "" ? $"{n} back to the automatic category" : $"{n} moved to {name}"); LibraryChanged?.Invoke();
     }
     Doc GetDoc(ThemeEntry e)
     {
@@ -123,7 +139,7 @@ public class Studio
     string NewFolder(string name)
     {
         name = CleanName(name);
-        var dir = Path.Combine(Set.ThemesRoot, name); if (Directory.Exists(dir)) throw new InvalidOperationException($"A folder called \"{name}\" already exists."); return dir;
+        var dir = Path.GetFullPath(Path.Combine(Set.ThemesRoot, name)); if (Directory.Exists(dir)) throw new InvalidOperationException($"A folder called \"{name}\" already exists."); return dir;
     }
     /// <summary>Renames a theme and its folder. Unsaved changes, undo steps, picture backups and the chosen LaunchBox game move along.</summary>
     public ThemeEntry RenameTheme(ThemeEntry e, string name)
@@ -131,7 +147,7 @@ public class Studio
         name = CleanName(name); if (name == e.Name) return e; if (e.Zip != "") throw new InvalidOperationException("This theme is a zip file, so it has no folder to rename. Clone it under the new name instead.");
         string from = Path.GetFullPath(e.Folder).TrimEnd('\\'), root = Path.GetFullPath(Set.ThemesRoot).TrimEnd('\\'), to = Path.Combine(Path.GetDirectoryName(from) ?? "", name), oldKey = e.Key, oldName = e.Name; if (from.Equals(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("This theme is the themes folder itself and cannot be renamed here.");
         if (!from.Equals(to, StringComparison.OrdinalIgnoreCase) && (Directory.Exists(to) || File.Exists(to))) throw new InvalidOperationException($"A folder called \"{name}\" already exists."); NotExporting(e);
-        string Moved(string p) => ThemeFiles.Inside(p, from) ? Path.Combine(to, p[(from.Length + 1)..]) : p; _docs.TryGetValue(oldKey, out var d); bool open = Doc != null && Doc == d; var target = TargetFor(e); string video = Moved(e.Video); var first = d == null && !File.Exists(e.ProjectFile) ? HyperSpin.Open(e) : null;
+        string Moved(string p) => ThemeFiles.Inside(p, from) ? Path.Combine(to, Project.Tidy(p)[(from.Length + 1)..]) : p; _docs.TryGetValue(oldKey, out var d); bool open = Doc != null && Doc == d; var target = TargetFor(e); string video = Moved(e.Video); var first = d == null && !File.Exists(e.ProjectFile) ? HyperSpin.Open(e) : null;
         if (open) Player.SetProject(new Project(), Duration);   // lets go of the files the preview is showing
         try { for (int i = 0; ; i++) try { Directory.Move(from, to); break; } catch (IOException) when (i < 20 && Directory.Exists(from)) { Thread.Sleep(50); } }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { if (open) Push(); throw new IOException("A file in the folder is in use by another program, or the folder is protected. Nothing was changed. (" + x.Message + ")"); }
@@ -143,7 +159,7 @@ public class Studio
             _docs[e.Key] = d; _merge = "";
         }
         if (File.Exists(e.ProjectFile)) { var p = Project.Load(e.ProjectFile); p.MapPaths(Moved); p.Name = name; p.Save(e.ProjectFile); }
-        if (Set.Targets.Remove(oldKey, out var chosen)) Set.Targets[e.Key] = chosen;
+        if (Set.Targets.Remove(oldKey, out var chosen)) Set.Targets[e.Key] = chosen; if (Set.Categories.Remove(oldKey, out var cat)) Set.Categories[e.Key] = cat;
         foreach (var j in Queue.Jobs.Where(j => j.Key.Equals(oldKey, StringComparison.OrdinalIgnoreCase))) { j.Key = e.Key; j.Load = () => HyperSpin.Open(e); }
         Rescan(); var now = Themes.First(t => t.Folder.Equals(to, StringComparison.OrdinalIgnoreCase));
         // without a saved project the game video is found by name, which may now pick another one
@@ -156,7 +172,7 @@ public class Studio
     {
         var dir = NewFolder(name); name = Path.GetFileName(dir); var p = _docs.TryGetValue(src.Key, out var d) ? d.Project : HyperSpin.Open(src); var from = src.Zip != "" ? HyperSpin.Unzip(src.Zip) : src.Folder;
         _docs.Remove(dir); Directory.CreateDirectory(dir); try { var c = ThemeFiles.Copy(from, dir, p); c.Name = name; c.Save(Path.Combine(dir, "ThemeStudio.json")); } catch { Directory.Delete(dir, true); throw; }
-        Rescan(); var e = Themes.First(t => t.Folder.Equals(dir, StringComparison.OrdinalIgnoreCase)); Open(e); Say($"Cloned {src.Name} as {name}"); return e;
+        Rescan(); var e = Themes.First(t => t.Folder.Equals(dir, StringComparison.OrdinalIgnoreCase)); if (CategoryOf(src) is var cat && cat != NoCategory && cat != CategoryOf(e)) { Set.Categories[e.Key] = cat; _cats.Clear(); Set.Save(); LibraryChanged?.Invoke(); } Open(e); Say($"Cloned {src.Name} as {name}"); return e;
     }
     public string CloneName(string name) { var n = name + " copy"; for (int i = 2; Directory.Exists(Path.Combine(Set.ThemesRoot, n)); i++) n = $"{name} copy {i}"; return n; }
     public ThemeEntry NewTheme(string name)

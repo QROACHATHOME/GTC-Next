@@ -9,7 +9,31 @@ public interface IVideoProvider { VideoFrame? Get(Layer l, double mediaTime); }
 /// <summary>Draws a project at any time t. Preview and export both use this class. Single-threaded.</summary>
 public sealed class Renderer : IDisposable
 {
-    sealed class Asset { public List<SKImage> Frames = new(); public double[] Ends = Array.Empty<double>(); public DateTime Stamp; }
+    sealed class Asset : IDisposable
+    {
+        public List<SKImage> Frames = new(); public double[] Ends = Array.Empty<double>(); public DateTime Stamp; public FramePlayer? Player;
+        public void Dispose() { foreach (var f in Frames) f.Dispose(); Frames.Clear(); Player?.Dispose(); }
+    }
+    /// <summary>Decodes the frames of an animated picture. Each frame builds on the one before it, so going forward is quick.</summary>
+    sealed class FramePlayer : IDisposable
+    {
+        readonly SKCodec _c; readonly SKBitmap _b; readonly SKImageInfo _i; readonly GRContext? _g; readonly SKCodecFrameInfo[] _f; int _at = -1, _shown = -1; SKImage? _img;
+        public FramePlayer(SKCodec c, GRContext? g) { _c = c; _g = g; _i = new(c.Info.Width, c.Info.Height, SKColorType.Rgba8888, SKAlphaType.Premul); _b = new(_i); _f = c.FrameCount > 1 ? c.FrameInfo : Array.Empty<SKCodecFrameInfo>(); }
+        void Decode(int i)
+        {
+            if (_f.Length == 0) { _c.GetPixels(_i, _b.GetPixels(), SKCodecOptions.Default); return; } if (i == _at) return;
+            for (int k = i > _at && _at >= 0 ? _at + 1 : 0; k <= i; k++)
+            {
+                int need = _f[k].RequiredFrame; bool have = need >= 0 && need == k - 1 && _at == k - 1; if (!have) _b.Erase(SKColors.Transparent);
+                // frames that only lead up to the wanted one can be skipped when nothing later needs them
+                if (k < i && _f[k + 1].RequiredFrame != k) { _at = k; continue; }
+                _c.GetPixels(_i, _b.GetPixels(), have ? new SKCodecOptions(k, k - 1) : new SKCodecOptions(k)); _at = k;
+            }
+        }
+        public SKImage Take(int i) { Decode(i); var raw = SKImage.FromPixelCopy(_i, _b.GetPixels(), _i.RowBytes); var tex = _g != null ? raw.ToTextureImage(_g, true) : null; if (tex != null) { raw.Dispose(); return tex; } return raw; }
+        public SKImage Show(int i) { if (_shown == i && _img != null) return _img; _img?.Dispose(); _img = null; _img = Take(i); _shown = i; return _img; }
+        public void Dispose() { _img?.Dispose(); _b.Dispose(); _c.Dispose(); }
+    }
     readonly Dictionary<string, Asset?> _assets = new();
     readonly Dictionary<string, (long ver, SKImage img)> _video = new();
     readonly Dictionary<string, List<SKImage>> _sprites = new();
@@ -49,44 +73,35 @@ public sealed class Renderer : IDisposable
         if (string.IsNullOrEmpty(path)) return null;
         DateTime stamp = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : default;
         if (_assets.TryGetValue(path, out var a) && (a?.Stamp ?? default) == stamp) return a;
-        if (a != null) foreach (var f in a.Frames) f.Dispose();
-        a = null;
+        a?.Dispose(); a = null;
         if (stamp != default)
             try
             {
-                using var codec = SKCodec.Create(path);
+                // read into memory, so the file can still be renamed or replaced
+                var codec = SKCodec.Create(new MemoryStream(File.ReadAllBytes(path)));
                 if (codec != null)
                 {
-                    a = new Asset { Stamp = stamp };
-                    int n = Math.Max(1, codec.FrameCount); double end = 0; var ends = new List<double>();
-                    var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
-                    using var bmp = new SKBitmap(info);
-                    for (int i = 0; i < Math.Min(n, 400); i++)
-                    {
-                        codec.GetPixels(info, bmp.GetPixels(), n > 1 ? new SKCodecOptions(i) : SKCodecOptions.Default);
-                        var raw = SKImage.FromPixelCopy(info, bmp.GetPixels(), info.RowBytes);
-                        var tex = _gr != null ? raw.ToTextureImage(_gr, true) : null;
-                        if (tex != null) { raw.Dispose(); a.Frames.Add(tex); } else a.Frames.Add(raw);
-                        end += n > 1 ? Math.Max(20, codec.FrameInfo[i].Duration) / 1000.0 : 1; ends.Add(end);
-                    }
-                    a.Ends = ends.ToArray();
+                    a = new Asset { Stamp = stamp }; int n = Math.Max(1, codec.FrameCount); if (n > 1) a.Ends = ImageInfo.FrameEnds(codec);
+                    var play = new FramePlayer(codec, _gr);
+                    if (n > 1 && (long)n * codec.Info.Width * codec.Info.Height * 4 > KeepAll) a.Player = play;   // long or large: one frame at a time
+                    else using (play) for (int i = 0; i < n; i++) a.Frames.Add(play.Take(i));
                 }
             }
-            catch (Exception) { a = null; }
+            catch (Exception) { a?.Dispose(); a = null; }
         return _assets[path] = a;
     }
-    SKImage? Still(string path, double t)
+    const long KeepAll = 256L << 20;
+    SKImage? Still(string path, double t, bool loop = true)
     {
-        var a = Load(path); if (a == null || a.Frames.Count == 0) return null;
-        if (a.Frames.Count == 1) return a.Frames[0];
-        double m = Math.Max(0, t) % a.Ends[^1]; int i = Array.FindIndex(a.Ends, e => m < e);
-        return a.Frames[Math.Max(0, i)];
+        var a = Load(path); if (a == null) return null; if (a.Ends.Length < 2) return a.Frames.Count > 0 ? a.Frames[0] : null;
+        double end = a.Ends[^1], m = loop ? Math.Max(0, t) % end : Math.Clamp(t, 0, end); int i = Array.FindIndex(a.Ends, e => m < e); if (i < 0) i = a.Ends.Length - 1;
+        return a.Player != null ? a.Player.Show(i) : a.Frames[i];
     }
-    List<SKImage> Sprites(ParticleSettings p)
+    List<SKImage> Sprites(ParticleSettings p, double t)
     {
         if (p.Files.Count > 0)
         {
-            var l = p.Files.Select(f => Still(f, 0)).OfType<SKImage>().ToList();
+            var l = p.Files.Select(f => Still(f, t)).OfType<SKImage>().ToList();
             if (l.Count > 0) return l;
         }
         if (_sprites.TryGetValue(p.Sprite, out var s)) return s;
@@ -110,7 +125,7 @@ public sealed class Renderer : IDisposable
         {
             if (l.Particles == null) return;
             var ps = Animator.Eval(prj, l, t, 0, 0, duration);
-            if (ps.Visible) Particles.Draw(cv, l.Particles, Sprites(l.Particles), ps, t - l.Delay, sx, sy, ox, oy, Blend(l.Blend));
+            if (ps.Visible) Particles.Draw(cv, l.Particles, Sprites(l.Particles, (t - l.Delay) * l.GifSpeed), ps, t - l.Delay, sx, sy, ox, oy, Blend(l.Blend));
             return;
         }
 
@@ -121,7 +136,7 @@ public sealed class Renderer : IDisposable
         else if (!text)
         {
             if (l.Frames.Count > 0) { int i = (int)Math.Floor(Math.Max(0, t - l.Delay) * l.FrameRate); img = Still(l.Frames[l.Loop ? i % l.Frames.Count : Math.Min(i, l.Frames.Count - 1)], 0); }
-            else img = Still(l.Source, t - l.Delay);
+            else img = Still(l.Source, (t - l.Delay) * l.GifSpeed, l.Loop);
             if (img == null) return;
         }
         double natW = img?.Width ?? 400, natH = img?.Height ?? 300;
@@ -343,7 +358,7 @@ public sealed class Renderer : IDisposable
 
     public void Dispose()
     {
-        foreach (var a in _assets.Values) if (a != null) foreach (var f in a.Frames) f.Dispose();
+        foreach (var a in _assets.Values) a?.Dispose();
         foreach (var v in _video.Values) v.img.Dispose();
         foreach (var s in _sprites.Values) foreach (var i in s) i.Dispose();
         _surface?.Dispose(); _gl?.Dispose();

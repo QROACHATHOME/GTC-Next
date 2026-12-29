@@ -29,11 +29,13 @@ public class AppSettings
     public static readonly string[] ExistsModes = { "Replace (keep a backup)", "Keep both (next number)", "Skip" };
     public int Parallel = 1;
     public Dictionary<string, LbTarget> Targets = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Categories the user chose, by theme. Themes without one are sorted by LaunchBox platform.</summary>
+    public Dictionary<string, string> Categories = new(StringComparer.OrdinalIgnoreCase); public string ShowCategory = "";
 
     public static AppSettings Load()
     {
         AppSettings s; try { s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Engine.Project.Json) ?? new(); } catch { s = new() { LaunchBox = FindLaunchBox() }; }
-        s.Targets = new(s.Targets, StringComparer.OrdinalIgnoreCase);
+        s.Targets = new(s.Targets, StringComparer.OrdinalIgnoreCase); s.Categories = new(s.Categories ?? new(), StringComparer.OrdinalIgnoreCase); s.ShowCategory ??= "";
         if (!File.Exists(s.FFmpeg)) s.FFmpeg = Media.FFmpeg.Find();
         Media.FFmpeg.Exe = s.FFmpeg; return s;
     }

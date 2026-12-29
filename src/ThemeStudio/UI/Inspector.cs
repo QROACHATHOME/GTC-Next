@@ -63,7 +63,9 @@ public class Inspector
     {
         _s = s; _w = w; Element = new(w); Theme = new(w); Export = new(w); s.Opened += () => { _built = ""; BuildTheme(); BuildExport(); }; s.SelectionChanged += Sync; s.Edited += Sync; s.LibraryChanged += BuildExport;
     }
-    string Shape() => _s.Layer is { } l ? $"{l.Id}|{l.Kind}|{l.Filters.Count}|{string.Join(",", l.Filters.Select(f => f.Type))}|{l.Borders.Count}|{string.Join(",", l.Keys.Select(k => k.Key + k.Value.Count))}|{l.Frames.Count}|{l.Particles?.Files.Count}|{l.Enter is "none"}|{l.Exit is "none"}|{l.EnterEase.StartsWith("bez")}" : _s.Audio?.Id ?? "";
+    /// <summary>The animated GIF or WebP this element shows, if it is one.</summary>
+    static ImageInfo? Moving(Layer l) => l.Kind is LayerKind.Image or LayerKind.Background && l.Frames.Count == 0 && ImageInfo.Get(l.Source) is { Frames: > 1 } i ? i : null;
+    string Shape() => _s.Layer is { } l ? $"{l.Id}|{l.Kind}|{l.Filters.Count}|{string.Join(",", l.Filters.Select(f => f.Type))}|{l.Borders.Count}|{string.Join(",", l.Keys.Select(k => k.Key + k.Value.Count))}|{l.Frames.Count}|{Moving(l)?.Length}|{l.Particles?.Files.Count}|{l.Enter is "none"}|{l.Exit is "none"}|{l.EnterEase.StartsWith("bez")}" : _s.Audio?.Id ?? "";
     void Sync() { var sh = Shape(); if (sh != _built) { _built = sh; Build(); } Element.Refresh(); Theme.Refresh(); Export.Refresh(); }
 
     void E(Action<Layer> f, string m) { string id = _s.SelLayer; _s.Edit(p => { if (p.Layers.FirstOrDefault(l => l.Id == id) is { } l) f(l); }, m + id); }
@@ -110,7 +112,11 @@ public class Inspector
             r.Section("Video and its sound"); r.Num("Volume", () => L.Volume * 100, v => E(x => x.Volume = v / 100, "vol"), 5, 0, 200, "%", null, true); r.Check("Mute", () => L.Muted, v => E(x => x.Muted = v, "")); N("Skip the first", x => x.TrimIn, (x, v) => x.TrimIn = v, .5, 0, 36000, " s"); N("Clip starts at", x => x.MediaStart, (x, v) => x.MediaStart = v, .1, 0, 3600, " s"); r.Check("Loop", () => L.Loop, v => E(x => x.Loop = v, "")); r.Combo("Fit", Enum.GetNames<FitMode>(), () => L.Fit.ToString(), v => E(x => x.Fit = Enum.Parse<FitMode>(v), ""));
             r.File("Frame picture", Dialogs.Images, () => L.Overlay, v => E(x => x.Overlay = v, ""), true); r.Check("Frame goes behind the video", () => L.OverlayBelow, v => E(x => x.OverlayBelow = v, ""));
         }
-        if (l.Kind == LayerKind.Image)
+        if (Moving(l) is { } mv)
+        {
+            r.Section("Animated picture"); r.Note($"{mv.Frames} frames, {mv.Length:0.##} seconds. Starts when the element appears."); r.Num("Speed", () => L.GifSpeed * 100, v => E(x => x.GifSpeed = v / 100, "gif"), 5, 5, 400, "%", null, true); r.Check("Loop", () => L.Loop, v => E(x => x.Loop = v, "")); r.Note("Without Loop it stops on its last frame.");
+        }
+        else if (l.Kind == LayerKind.Image)
         {
             r.Section("Picture frames", l.Frames.Count > 0 || l.SheetCols * l.SheetRows > 1); r.Note(l.Frames.Count > 0 ? $"Flip book with {l.Frames.Count} pictures." : "Turn this into a flip book (several pictures) or a sprite sheet (one picture cut into a grid). GIFs animate by themselves.");
             r.Buttons(T.Btn("Choose flip book pictures…", () => { var f = Dialogs.Files(_w, Dialogs.Images, true); if (f.Length > 0) E(x => x.Frames = f.OrderBy(n => n.Length).ThenBy(n => n).ToList(), ""); }), T.Btn("Clear", () => E(x => { x.Frames.Clear(); x.SheetCols = x.SheetRows = 1; }, ""))); if (l.Frames.Count == 0) { N("Sheet columns", x => x.SheetCols, (x, v) => x.SheetCols = (int)v, 1, 1, 64); N("Sheet rows", x => x.SheetRows, (x, v) => x.SheetRows = (int)v, 1, 1, 64); } N("Pictures per second", x => x.FrameRate, (x, v) => x.FrameRate = v, 1, .1, 120); r.Check("Loop", () => L.Loop, v => E(x => x.Loop = v, ""));

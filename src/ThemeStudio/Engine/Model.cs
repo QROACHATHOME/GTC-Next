@@ -56,6 +56,7 @@ public class Layer
     public List<string> Frames = new();         // flip book images (overrides Source)
     public int SheetCols = 1, SheetRows = 1;    // sprite sheet grid
     public double FrameRate = 12;
+    public double GifSpeed = 1;                 // animated GIF or WebP; 1 = as made. Loop decides whether it repeats
     public string Overlay = "";                 // HyperSpin Video.png frame drawn with the video
     public bool OverlayBelow; public double OverlayX, OverlayY;
     public string Mask = ""; public bool MaskInvert; public bool MaskLuma;
@@ -122,7 +123,9 @@ public class Project
     static readonly JsonSerializerOptions Compact = new(Json) { WriteIndented = false };
 
     public string ToJson() => JsonSerializer.Serialize(this, Compact);
-    public static Project FromJson(string s) => JsonSerializer.Deserialize<Project>(s, Json) ?? new Project();
+    public static Project FromJson(string s) { var p = JsonSerializer.Deserialize<Project>(s, Json) ?? new Project(); p.MapPaths(Tidy); return p; }
+    /// <summary>One spelling for every full path (D:/x and D:\x are the same file), so files inside the theme folder are always recognised.</summary>
+    public static string Tidy(string p) => p.Contains('/') && Path.IsPathFullyQualified(p) ? Path.GetFullPath(p) : p.Replace('/', '\\');
     public Project Clone() => FromJson(ToJson());
 
     /// <summary>Paths inside the theme folder are stored relative, so a theme folder can be moved.</summary>

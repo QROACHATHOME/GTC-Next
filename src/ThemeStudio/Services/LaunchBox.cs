@@ -54,6 +54,9 @@ public class LaunchBox
         s = Regex.Replace(s.ToLowerInvariant(), @"[\(\[].*?[\)\]]", ""); s = Regex.Replace(s, @"\b(the|and)\b", "");
         var b = new StringBuilder(); foreach (var c in s) if (char.IsLetterOrDigit(c)) b.Append(c); return b.ToString();
     }
+    HashSet<string>? _platforms;
+    /// <summary>The platform in brackets at the end of a theme name, such as "Hexa (Arcade)".</summary>
+    public string? PlatformIn(string name) => Regex.Match(name, @"\(([^()]+)\)$") is { Success: true } m && (_platforms ??= new(Platforms, StringComparer.OrdinalIgnoreCase)).TryGetValue(m.Groups[1].Value, out var p) ? p : null;
     /// <summary>Exact title or ROM-name matches only. A guess that could overwrite the wrong game's video is worse than none.</summary>
     public List<LbGame> Match(params string[] names) => names.Select(Norm).Where(n => n != "").SelectMany(n => _byKey.TryGetValue(n, out var l) ? l : new()).Distinct().ToList();
 

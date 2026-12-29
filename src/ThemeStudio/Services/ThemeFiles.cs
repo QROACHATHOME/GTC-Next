@@ -42,7 +42,7 @@ public static class ThemeFiles
     {
         string dir = Path.GetDirectoryName(path)!, stem = Path.GetFileNameWithoutExtension(path), ext = Path.GetExtension(path); var p = path; for (int i = 2; File.Exists(p); i++) p = Path.Combine(dir, stem + i + ext); return p;
     }
-    public static bool Inside(string file, string folder) => file.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+    public static bool Inside(string file, string folder) => Project.Tidy(file).StartsWith(Project.Tidy(folder).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Copies a theme's files to a new folder and returns the project with its paths pointing at the copies.</summary>
     public static Project Copy(string from, string to, Project p)

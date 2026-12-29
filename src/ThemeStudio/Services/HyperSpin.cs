@@ -23,7 +23,7 @@ public static class HyperSpin
     /// <summary>Finds theme folders, and HyperSpin 1 theme zips that do not already have an unpacked folder.</summary>
     public static List<ThemeEntry> Scan(string root)
     {
-        var l = new List<ThemeEntry>(); if (!Directory.Exists(root)) return l;
+        var l = new List<ThemeEntry>(); if (!Directory.Exists(root)) return l; root = Path.GetFullPath(root);
         void Try(string d) { if (File.Exists(Path.Combine(d, "Theme.xml")) || File.Exists(Path.Combine(d, "ThemeStudio.json"))) l.Add(new() { Name = Path.GetFileName(d), Folder = d, Video = FindVideo(d, Path.GetFileName(d)) }); }
         Try(root);
         foreach (var d in SafeDirs(root)) Try(d);
